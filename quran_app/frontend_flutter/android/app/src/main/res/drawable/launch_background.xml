@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Mushaf Al-Madinah themed launch screen -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Cream background -->
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="#FDF8EF" />
+        </shape>
+    </item>
+    <!-- Centered green oval (no image needed) -->
+    <item
+        android:top="200dp"
+        android:bottom="200dp"
+        android:left="100dp"
+        android:right="100dp">
+        <shape android:shape="oval">
+            <solid android:color="#1A5C3A" />
+        </shape>
+    </item>
+</layer-list>

@@ -1,0 +1,1378 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>تطبيق القرآن AI — نظام التلاوة الذكية v2</title>
+<style>
+/* ═══════════════════════════════════════════════════════
+   GLOBAL RESET & VARIABLES
+═══════════════════════════════════════════════════════ */
+:root {
+  --green-dark:   #1A5C3A;
+  --green-mid:    #2D7D46;
+  --green-light:  #E8F5E9;
+  --gold:         #C8A84B;
+  --gold-light:   #FFF8E1;
+  --red:          #C62828;
+  --red-light:    #FFEBEE;
+  --amber:        #F57F17;
+  --amber-light:  #FFF8E1;
+  --blue:         #1565C0;
+  --blue-light:   #E3F2FD;
+  --bg:           #F8F4EE;
+  --white:        #FFFFFF;
+  --shadow:       0 4px 20px rgba(0,0,0,.12);
+  --radius:       14px;
+  --font-quran:   'Scheherazade New', 'Traditional Arabic', serif;
+  --font-ui:      'Segoe UI', Tahoma, sans-serif;
+  --transition:   all .25s ease;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  font-family: var(--font-ui);
+  background: var(--bg);
+  color: #222;
+  direction: rtl;
+  min-height: 100vh;
+}
+
+/* ═══════════════════════════════════════════════════════
+   LAYOUT
+═══════════════════════════════════════════════════════ */
+.app-shell { display: flex; flex-direction: column; min-height: 100vh; }
+
+/* ── Header ── */
+header {
+  background: linear-gradient(135deg, var(--green-dark), #0D3B26);
+  color: #fff;
+  padding: 0 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 64px;
+  box-shadow: 0 2px 12px rgba(0,0,0,.25);
+  position: sticky; top: 0; z-index: 100;
+}
+.logo { display: flex; align-items: center; gap: 12px; }
+.logo-icon { font-size: 28px; color: var(--gold); }
+.logo-text { font-family: var(--font-quran); font-size: 20px; color: #fff; }
+.header-stats { display: flex; gap: 16px; font-size: 12px; color: rgba(255,255,255,.75); }
+.stat-badge {
+  background: rgba(255,255,255,.12);
+  padding: 4px 10px;
+  border-radius: 20px;
+  cursor: default;
+}
+.ws-indicator {
+  width: 10px; height: 10px;
+  border-radius: 50%;
+  background: #aaa;
+  display: inline-block;
+  margin-left: 6px;
+  transition: background .4s;
+}
+.ws-indicator.connected { background: #4CAF50; box-shadow: 0 0 6px #4CAF50; }
+.ws-indicator.error     { background: #F44336; }
+
+/* ── Main grid ── */
+.main-grid {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 260px 1fr 300px;
+  grid-template-rows: auto 1fr;
+  gap: 0;
+  max-width: 1400px;
+  margin: 0 auto;
+  width: 100%;
+  padding: 16px;
+  gap: 16px;
+}
+@media (max-width: 900px) {
+  .main-grid { grid-template-columns: 1fr; }
+  .sidebar-left, .sidebar-right { display: none; }
+}
+
+/* ── Card ── */
+.card {
+  background: var(--white);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+.card-header {
+  padding: 14px 18px;
+  border-bottom: 1px solid #eee;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 600;
+  font-size: 14px;
+}
+.card-header .icon { font-size: 18px; }
+.card-body { padding: 16px; }
+
+/* ═══════════════════════════════════════════════════════
+   LEFT SIDEBAR — Surah list
+═══════════════════════════════════════════════════════ */
+.sidebar-left {
+  grid-row: 1 / 3;
+  max-height: calc(100vh - 96px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.surah-search {
+  width: 100%; padding: 8px 12px;
+  border: 1px solid #ddd;
+  border-radius: 8px;
+  margin-bottom: 10px;
+  font-size: 13px;
+  font-family: var(--font-quran);
+  direction: rtl;
+}
+.surah-list { list-style: none; }
+.surah-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: var(--transition);
+}
+.surah-item:hover { background: var(--green-light); }
+.surah-item.active { background: var(--green-dark); color: #fff; }
+.surah-num {
+  width: 28px; height: 28px;
+  border-radius: 50%;
+  background: var(--green-light);
+  color: var(--green-dark);
+  display: flex; align-items: center; justify-content: center;
+  font-size: 11px; font-weight: 700;
+  flex-shrink: 0;
+}
+.surah-item.active .surah-num { background: rgba(255,255,255,.2); color: #fff; }
+.surah-name { font-family: var(--font-quran); font-size: 15px; }
+.surah-sub  { font-size: 10px; color: #888; }
+.surah-item.active .surah-sub { color: rgba(255,255,255,.7); }
+
+/* ═══════════════════════════════════════════════════════
+   CENTER — Recitation panel
+═══════════════════════════════════════════════════════ */
+.recitation-panel { grid-row: 1 / 3; display: flex; flex-direction: column; gap: 14px; }
+
+/* ── Ayah display ── */
+.ayah-display {
+  background: linear-gradient(135deg, var(--green-dark), #0D4A2E);
+  border-radius: var(--radius);
+  padding: 24px;
+  text-align: center;
+  position: relative;
+  overflow: hidden;
+}
+.ayah-display::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: url("data:image/svg+xml,%3Csvg width='60' height='60' viewBox='0 0 60 60' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='none' fill-rule='evenodd'%3E%3Cg fill='%23ffffff' fill-opacity='0.03'%3E%3Cpath d='M36 34v-4h-2v4h-4v2h4v4h2v-4h4v-2h-4zm0-30V0h-2v4h-4v2h4v4h2V6h4V4h-4zM6 34v-4H4v4H0v2h4v4h2v-4h4v-2H6zM6 4V0H4v4H0v2h4v4h2V6h4V4H6z'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E");
+}
+.bismillah {
+  font-family: var(--font-quran);
+  font-size: 22px;
+  color: var(--gold);
+  margin-bottom: 12px;
+  display: block;
+}
+.ayah-meta {
+  font-size: 11px;
+  color: rgba(255,255,255,.6);
+  margin-bottom: 14px;
+  display: flex;
+  justify-content: center;
+  gap: 16px;
+}
+.ayah-meta span {
+  background: rgba(255,255,255,.1);
+  padding: 2px 10px;
+  border-radius: 20px;
+}
+.ayah-full-text {
+  font-family: var(--font-quran);
+  font-size: 30px;
+  line-height: 2.2;
+  color: #fff;
+  direction: rtl;
+}
+
+/* ── Live word tokens ── */
+.words-container {
+  min-height: 80px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-content: flex-start;
+  direction: rtl;
+  padding: 16px;
+  background: #fff;
+  border-radius: var(--radius);
+  border: 2px dashed #ddd;
+  transition: border-color .3s;
+}
+.words-container.active { border-color: var(--green-dark); }
+
+.word-chip {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 14px;
+  border-radius: 10px;
+  font-family: var(--font-quran);
+  font-size: 22px;
+  border: 2px solid #ddd;
+  background: #fafafa;
+  transition: var(--transition);
+  cursor: default;
+  position: relative;
+  direction: rtl;
+}
+.word-chip .sim-bar {
+  width: 100%;
+  height: 3px;
+  background: #eee;
+  border-radius: 2px;
+  overflow: hidden;
+}
+.word-chip .sim-fill {
+  height: 100%;
+  border-radius: 2px;
+  transition: width .4s ease;
+}
+.word-chip .word-icon { font-size: 10px; line-height: 1; }
+.word-chip.current  { border-color: var(--blue); background: var(--blue-light);
+                       box-shadow: 0 0 12px rgba(21,101,192,.3);
+                       transform: scale(1.06); }
+.word-chip.correct  { border-color: #2E7D32; background: var(--green-light); color: #1B5E20; }
+.word-chip.almost   { border-color: var(--amber); background: var(--amber-light); color: #6D4C00; }
+.word-chip.wrong    { border-color: var(--red); background: var(--red-light); color: var(--red); }
+.word-chip.missing  { border-color: #bbb; background: #f5f5f5; color: #999; opacity: .7; }
+.word-chip.pending  { border-color: #ddd; }
+
+/* ── Waveform ── */
+.waveform-wrap {
+  background: #111;
+  border-radius: var(--radius);
+  height: 80px;
+  overflow: hidden;
+  position: relative;
+}
+#waveformCanvas { width: 100%; height: 100%; display: block; }
+.waveform-label {
+  position: absolute;
+  top: 8px; left: 12px;
+  color: rgba(255,255,255,.4);
+  font-size: 10px;
+}
+.latency-badge {
+  position: absolute;
+  top: 8px; right: 12px;
+  color: #4CAF50;
+  font-size: 11px;
+  font-weight: bold;
+}
+
+/* ── Text input area ── */
+.input-area { display: flex; gap: 8px; align-items: flex-end; }
+.text-input-wrap { flex: 1; position: relative; }
+#textInput {
+  width: 100%;
+  padding: 12px 16px;
+  font-family: var(--font-quran);
+  font-size: 20px;
+  border: 2px solid #ddd;
+  border-radius: 12px;
+  direction: rtl;
+  resize: none;
+  min-height: 54px;
+  max-height: 120px;
+  transition: border-color .2s;
+  line-height: 1.6;
+}
+#textInput:focus { outline: none; border-color: var(--green-dark); }
+.send-btn {
+  background: var(--green-dark);
+  color: #fff;
+  border: none;
+  border-radius: 50%;
+  width: 48px; height: 48px;
+  font-size: 18px;
+  cursor: pointer;
+  transition: var(--transition);
+  flex-shrink: 0;
+  display: flex; align-items: center; justify-content: center;
+}
+.send-btn:hover { background: var(--green-mid); transform: scale(1.05); }
+
+/* ── Controls ── */
+.controls {
+  display: flex;
+  justify-content: space-around;
+  align-items: center;
+  padding: 8px 0;
+}
+.ctrl-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  background: none;
+  border: none;
+  cursor: pointer;
+  padding: 8px 16px;
+  border-radius: 12px;
+  transition: var(--transition);
+  font-size: 13px;
+}
+.ctrl-btn:hover { background: #f0f0f0; }
+.ctrl-icon {
+  width: 52px; height: 52px;
+  border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 22px;
+  transition: var(--transition);
+}
+.ctrl-btn.hint .ctrl-icon   { background: var(--gold-light); color: var(--amber); border: 2px solid var(--gold); }
+.ctrl-btn.record .ctrl-icon { background: var(--green-light); color: var(--green-dark); border: 2px solid var(--green-dark); }
+.ctrl-btn.record.active .ctrl-icon {
+  background: var(--red-light); color: var(--red);
+  border-color: var(--red);
+  animation: pulse 1.2s infinite;
+}
+.ctrl-btn.submit .ctrl-icon { background: var(--blue-light); color: var(--blue); border: 2px solid var(--blue); }
+.ctrl-btn.reset  .ctrl-icon { background: #f5f5f5; color: #666; border: 2px solid #ccc; }
+
+@keyframes pulse {
+  0%,100% { box-shadow: 0 0 0 0 rgba(198,40,40,.4); }
+  50%      { box-shadow: 0 0 0 10px rgba(198,40,40,0); }
+}
+
+/* ── Feedback bar ── */
+.feedback-bar {
+  padding: 14px 18px;
+  border-radius: 12px;
+  font-family: var(--font-quran);
+  font-size: 17px;
+  text-align: center;
+  min-height: 50px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: var(--transition);
+}
+.feedback-bar.great  { background: var(--green-light); color: #1B5E20; border: 1px solid #A5D6A7; }
+.feedback-bar.good   { background: var(--gold-light); color: #6D4C00; border: 1px solid #FFD54F; }
+.feedback-bar.retry  { background: var(--red-light); color: var(--red); border: 1px solid #EF9A9A; }
+.feedback-bar.info   { background: var(--blue-light); color: var(--blue); border: 1px solid #90CAF9; }
+
+/* ═══════════════════════════════════════════════════════
+   RIGHT SIDEBAR — Stats + Ayah list
+═══════════════════════════════════════════════════════ */
+.sidebar-right {
+  grid-row: 1 / 3;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-height: calc(100vh - 96px);
+  overflow-y: auto;
+}
+
+/* ── Accuracy ring ── */
+.acc-ring-wrap { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 20px 0; }
+.acc-ring { position: relative; width: 120px; height: 120px; }
+.acc-ring svg { transform: rotate(-90deg); }
+.acc-ring circle.track { fill: none; stroke: #eee; stroke-width: 12; }
+.acc-ring circle.fill  {
+  fill: none; stroke: var(--green-dark); stroke-width: 12;
+  stroke-linecap: round;
+  stroke-dasharray: 339.3;
+  stroke-dashoffset: 339.3;
+  transition: stroke-dashoffset .6s ease, stroke .4s;
+}
+.acc-label {
+  position: absolute;
+  top: 50%; left: 50%;
+  transform: translate(-50%,-50%);
+  text-align: center;
+}
+.acc-pct { font-size: 26px; font-weight: bold; color: var(--green-dark); }
+.acc-sub { font-size: 10px; color: #888; }
+
+.stats-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.stat-box {
+  background: #fafafa;
+  border-radius: 10px;
+  padding: 10px;
+  text-align: center;
+  border: 1px solid #eee;
+}
+.stat-box .sv { font-size: 22px; font-weight: bold; }
+.stat-box .sl { font-size: 10px; color: #888; margin-top: 2px; }
+.stat-box.green { color: #1B5E20; background: var(--green-light); }
+.stat-box.amber { color: #6D4C00; background: var(--gold-light); }
+.stat-box.red   { color: var(--red); background: var(--red-light); }
+.stat-box.grey  { color: #555; background: #f5f5f5; }
+
+/* ── Ayah picker ── */
+.ayah-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(36px, 1fr));
+  gap: 5px;
+}
+.ayah-btn {
+  aspect-ratio: 1;
+  border-radius: 8px;
+  border: 1px solid #ddd;
+  background: #fff;
+  cursor: pointer;
+  font-size: 12px;
+  transition: var(--transition);
+  display: flex; align-items: center; justify-content: center;
+}
+.ayah-btn:hover { background: var(--green-light); border-color: var(--green-dark); }
+.ayah-btn.active { background: var(--green-dark); color: #fff; border-color: var(--green-dark); }
+.ayah-btn.done   { background: #E8F5E9; border-color: #A5D6A7; color: #2E7D32; }
+
+/* ── History ── */
+.history-list { list-style: none; }
+.hist-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 12px;
+  border-bottom: 1px solid #f0f0f0;
+  font-size: 12px;
+}
+.hist-acc { font-weight: bold; }
+.hist-acc.high { color: #1B5E20; }
+.hist-acc.mid  { color: var(--amber); }
+.hist-acc.low  { color: var(--red); }
+
+/* ═══════════════════════════════════════════════════════
+   RESULT MODAL
+═══════════════════════════════════════════════════════ */
+.modal-overlay {
+  position: fixed; inset: 0;
+  background: rgba(0,0,0,.55);
+  z-index: 200;
+  display: flex; align-items: center; justify-content: center;
+  padding: 20px;
+  opacity: 0; pointer-events: none;
+  transition: opacity .3s;
+}
+.modal-overlay.show { opacity: 1; pointer-events: all; }
+.modal-card {
+  background: #fff;
+  border-radius: 20px;
+  width: 100%;
+  max-width: 520px;
+  padding: 28px;
+  box-shadow: 0 20px 60px rgba(0,0,0,.2);
+  transform: translateY(20px);
+  transition: transform .3s;
+  direction: rtl;
+  max-height: 90vh;
+  overflow-y: auto;
+}
+.modal-overlay.show .modal-card { transform: translateY(0); }
+.modal-title { font-family: var(--font-quran); font-size: 24px; text-align: center; margin-bottom: 20px; }
+.modal-grade { text-align: center; font-family: var(--font-quran); font-size: 32px; font-weight: bold; margin: 12px 0; }
+.modal-feedback { text-align: center; font-family: var(--font-quran); font-size: 17px; color: #555; margin-bottom: 20px; }
+.modal-words { display: flex; flex-direction: column; gap: 8px; max-height: 220px; overflow-y: auto; }
+.modal-word-row {
+  display: flex; align-items: center; gap: 10px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-family: var(--font-quran);
+  font-size: 16px;
+}
+.modal-word-row.correct { background: var(--green-light); }
+.modal-word-row.almost  { background: var(--gold-light); }
+.modal-word-row.wrong   { background: var(--red-light); }
+.modal-word-row.missing { background: #f5f5f5; color: #999; }
+.modal-actions { display: flex; gap: 12px; margin-top: 20px; }
+.modal-btn {
+  flex: 1; padding: 12px;
+  border: none; border-radius: 12px;
+  font-family: var(--font-quran); font-size: 16px;
+  cursor: pointer; transition: var(--transition);
+}
+.modal-btn.retry { background: var(--amber-light); color: var(--amber); border: 1px solid var(--gold); }
+.modal-btn.next  { background: var(--green-dark); color: #fff; }
+.modal-btn:hover { opacity: .85; transform: translateY(-1px); }
+
+/* ── Processing overlay ── */
+.processing-pill {
+  position: fixed;
+  bottom: 30px; left: 50%; transform: translateX(-50%);
+  background: rgba(0,0,0,.8);
+  color: #fff; padding: 10px 20px;
+  border-radius: 30px; font-size: 13px;
+  display: none; align-items: center; gap: 8px;
+  z-index: 150;
+}
+.processing-pill.show { display: flex; }
+.dot-pulse { display: flex; gap: 4px; }
+.dot-pulse span {
+  width: 6px; height: 6px;
+  border-radius: 50%;
+  background: var(--gold);
+  animation: dotBounce 1.2s infinite ease-in-out;
+}
+.dot-pulse span:nth-child(2) { animation-delay: .2s; }
+.dot-pulse span:nth-child(3) { animation-delay: .4s; }
+@keyframes dotBounce { 0%,80%,100% {transform:scale(0.6);opacity:.4} 40%{transform:scale(1);opacity:1} }
+
+/* ── Scrollbar ── */
+::-webkit-scrollbar { width: 5px; }
+::-webkit-scrollbar-track { background: #f0f0f0; }
+::-webkit-scrollbar-thumb { background: #ccc; border-radius: 4px; }
+</style>
+<link href="https://fonts.googleapis.com/css2?family=Scheherazade+New:wght@400;700&display=swap" rel="stylesheet">
+</head>
+<body>
+<div class="app-shell">
+
+<!-- ══════════════ HEADER ══════════════ -->
+<header>
+  <div class="logo">
+    <span class="logo-icon">📖</span>
+    <span class="logo-text">تطبيق القرآن AI</span>
+  </div>
+  <div class="header-stats">
+    <span class="stat-badge"><span class="ws-indicator" id="wsIndicator"></span> WebSocket</span>
+    <span class="stat-badge" id="hdrSurahs">114 سورة</span>
+    <span class="stat-badge" id="hdrAyahs">6,236 آية</span>
+    <span class="stat-badge" id="hdrEngine">Engine v2</span>
+  </div>
+</header>
+
+<!-- ══════════════ MAIN GRID ══════════════ -->
+<div class="main-grid">
+
+  <!-- ── LEFT SIDEBAR ── -->
+  <aside class="sidebar-left card">
+    <div class="card-header"><span class="icon">🕌</span> السور</div>
+    <div class="card-body">
+      <input class="surah-search" type="text" id="surahSearch" placeholder="ابحث عن سورة..." oninput="filterSurahs(this.value)">
+      <ul class="surah-list" id="surahList"></ul>
+    </div>
+  </aside>
+
+  <!-- ══════════════ CENTER ══════════════ -->
+  <main class="recitation-panel">
+
+    <!-- Ayah display -->
+    <div class="ayah-display card">
+      <span class="bismillah">بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ</span>
+      <div class="ayah-meta">
+        <span id="surahLabel">سورة الفاتحة</span>
+        <span id="ayahLabel">آية ١</span>
+        <span id="juzLabel">جزء ١</span>
+        <span id="pageLabel">صفحة ١</span>
+      </div>
+      <div class="ayah-full-text" id="ayahFullText">
+        بِسۡمِ ٱللَّهِ ٱلرَّحۡمَٰنِ ٱلرَّحِيمِ
+      </div>
+    </div>
+
+    <!-- Live word chips -->
+    <div class="card">
+      <div class="card-header">
+        <span class="icon">📝</span> الكلمات المباشرة
+        <span style="margin-right:auto;font-size:11px;color:#888" id="posLabel">الموضع: ١ / ٤</span>
+      </div>
+      <div class="words-container" id="wordsContainer">
+        <span style="color:#aaa;font-size:13px;margin:auto">اضغط "ابدأ" ثم ابدأ التلاوة…</span>
+      </div>
+    </div>
+
+    <!-- Waveform -->
+    <div class="waveform-wrap">
+      <canvas id="waveformCanvas"></canvas>
+      <span class="waveform-label">🎙 موجة الصوت</span>
+      <span class="latency-badge" id="latencyBadge">— ms</span>
+    </div>
+
+    <!-- Text input -->
+    <div class="card card-body">
+      <div class="input-area">
+        <div class="text-input-wrap">
+          <textarea id="textInput" rows="2"
+            placeholder="اكتب ما تحفظه باللغة العربية…"
+            oninput="onTextInput(this)" onkeydown="onTextKey(event)"></textarea>
+        </div>
+        <button class="send-btn" onclick="sendText()" title="إرسال">➤</button>
+      </div>
+    </div>
+
+    <!-- Controls -->
+    <div class="card">
+      <div class="controls">
+        <button class="ctrl-btn hint" onclick="requestHint()" title="تلميح">
+          <div class="ctrl-icon">💡</div>
+          <span>تلميح</span>
+        </button>
+        <button class="ctrl-btn record" id="recordBtn" onclick="toggleRecord()">
+          <div class="ctrl-icon">🎙</div>
+          <span id="recordLabel">تسجيل</span>
+        </button>
+        <button class="ctrl-btn submit" onclick="submitSession()">
+          <div class="ctrl-icon">✅</div>
+          <span>تأكيد</span>
+        </button>
+        <button class="ctrl-btn reset" onclick="resetSession()">
+          <div class="ctrl-icon">🔄</div>
+          <span>إعادة</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Feedback -->
+    <div class="feedback-bar info" id="feedbackBar">
+      اضغط "ابدأ" في القائمة أو اكتب الآية مباشرة
+    </div>
+
+  </main><!-- end center -->
+
+  <!-- ══════════════ RIGHT SIDEBAR ══════════════ -->
+  <aside class="sidebar-right">
+
+    <!-- Accuracy ring -->
+    <div class="card">
+      <div class="card-header"><span class="icon">📊</span> الدقة</div>
+      <div class="card-body">
+        <div class="acc-ring-wrap">
+          <div class="acc-ring">
+            <svg viewBox="0 0 120 120" width="120" height="120">
+              <circle class="track" cx="60" cy="60" r="54"/>
+              <circle class="fill" id="accCircle" cx="60" cy="60" r="54"/>
+            </svg>
+            <div class="acc-label">
+              <div class="acc-pct" id="accPct">—</div>
+              <div class="acc-sub">دقة</div>
+            </div>
+          </div>
+        </div>
+        <div class="stats-grid" id="statsGrid">
+          <div class="stat-box green"><div class="sv" id="stCorrect">—</div><div class="sl">✅ صحيح</div></div>
+          <div class="stat-box amber"><div class="sv" id="stAlmost">—</div><div class="sl">🟡 قريب</div></div>
+          <div class="stat-box red">  <div class="sv" id="stWrong">—</div> <div class="sl">❌ خطأ</div></div>
+          <div class="stat-box grey"> <div class="sv" id="stMissing">—</div><div class="sl">⬜ ناقص</div></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Ayah picker -->
+    <div class="card">
+      <div class="card-header"><span class="icon">📄</span> آيات السورة</div>
+      <div class="card-body">
+        <div class="ayah-grid" id="ayahGrid"></div>
+      </div>
+    </div>
+
+    <!-- History -->
+    <div class="card">
+      <div class="card-header"><span class="icon">📈</span> السجل الأخير</div>
+      <div class="card-body" style="padding:0">
+        <ul class="history-list" id="historyList">
+          <li class="hist-item" style="color:#aaa;justify-content:center">لا توجد محاولات بعد</li>
+        </ul>
+      </div>
+    </div>
+
+  </aside><!-- end right -->
+
+</div><!-- end main-grid -->
+</div><!-- end app-shell -->
+
+<!-- ══════════════ RESULT MODAL ══════════════ -->
+<div class="modal-overlay" id="resultModal">
+  <div class="modal-card">
+    <div class="modal-title">نتيجة التلاوة 📋</div>
+    <div style="display:flex;justify-content:center;margin-bottom:16px">
+      <div class="acc-ring" style="width:100px;height:100px">
+        <svg viewBox="0 0 120 120" width="100" height="100">
+          <circle class="track" cx="60" cy="60" r="54"/>
+          <circle class="fill" id="modalAccCircle" cx="60" cy="60" r="54"/>
+        </svg>
+        <div class="acc-label">
+          <div class="acc-pct" id="modalAccPct" style="font-size:22px">—</div>
+        </div>
+      </div>
+    </div>
+    <div class="modal-grade" id="modalGrade">—</div>
+    <div class="modal-feedback" id="modalFeedback"></div>
+    <div class="modal-words" id="modalWords"></div>
+    <div class="modal-actions">
+      <button class="modal-btn retry" onclick="retryAyah()">🔄 أعد المحاولة</button>
+      <button class="modal-btn next"  onclick="nextAyah()">الآية التالية ←</button>
+    </div>
+  </div>
+</div>
+
+<!-- ══════════════ PROCESSING PILL ══════════════ -->
+<div class="processing-pill" id="processingPill">
+  <div class="dot-pulse"><span></span><span></span><span></span></div>
+  جارٍ المعالجة…
+</div>
+
+<!-- ══════════════ SCRIPT ══════════════ -->
+<script>
+// ═══════════════════════════════════════════════════════════════════
+// CONFIG
+// ═══════════════════════════════════════════════════════════════════
+const API_BASE = window.location.origin;
+const WS_URL   = API_BASE.replace(/^http/, 'ws') + '/ws/recitation/live';
+
+// ═══════════════════════════════════════════════════════════════════
+// STATE
+// ═══════════════════════════════════════════════════════════════════
+let ws          = null;
+let wsReady     = false;
+let curSurah    = 1;
+let curAyah     = 1;
+let allSurahs   = [];
+let liveWords   = [];
+let ayahWords   = [];
+let totalWords  = 0;
+let isRecording = false;
+let accHistory  = [];
+let mediaStream = null;
+let mediaRecorder = null;
+let waveAnim    = null;
+let fakeWave    = new Array(60).fill(0);
+let latencyMs   = 0;
+let textBuffer  = '';
+let debounceTimer = null;
+
+// ═══════════════════════════════════════════════════════════════════
+// INIT
+// ═══════════════════════════════════════════════════════════════════
+document.addEventListener('DOMContentLoaded', async () => {
+  startWaveformLoop();
+  await loadSurahs();
+  connectWebSocket();
+  loadAyah(1, 1);
+});
+
+// ═══════════════════════════════════════════════════════════════════
+// API CALLS
+// ═══════════════════════════════════════════════════════════════════
+async function apiFetch(path) {
+  const r = await fetch(API_BASE + path);
+  if (!r.ok) throw new Error(`${r.status}`);
+  return r.json();
+}
+
+async function loadSurahs() {
+  try {
+    const d = await apiFetch('/api/v2/quran/surahs');
+    allSurahs = d.surahs || [];
+    renderSurahList(allSurahs);
+    document.getElementById('hdrSurahs').textContent = allSurahs.length + ' سورة';
+  } catch (e) {
+    console.warn('Surah load failed:', e);
+    renderFallbackSurahs();
+  }
+}
+
+async function loadAyah(s, a) {
+  curSurah = s; curAyah = a;
+  try {
+    const d = await apiFetch(`/api/v2/quran/ayah/${s}/${a}`);
+    ayahWords  = d.words || [];
+    totalWords = d.total_words || ayahWords.length;
+    document.getElementById('ayahFullText').textContent = d.text || '';
+    document.getElementById('surahLabel').textContent   = 'سورة ' + (d.surah_name || s);
+    document.getElementById('ayahLabel').textContent    = 'آية ' + a;
+    document.getElementById('juzLabel').textContent     = 'جزء ' + (d.juz || '—');
+    document.getElementById('pageLabel').textContent    = 'صفحة ' + (d.page || '—');
+    renderWordChips([], ayahWords);
+    updatePosLabel(0, totalWords);
+    buildAyahGrid(s);
+  } catch(e) {
+    console.warn('Ayah load failed:', e);
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════
+// WEBSOCKET
+// ═══════════════════════════════════════════════════════════════════
+function connectWebSocket() {
+  if (ws) { try { ws.close(); } catch(_){} }
+  setWsIndicator('connecting');
+  try {
+    ws = new WebSocket(WS_URL);
+    ws.onopen    = onWsOpen;
+    ws.onmessage = onWsMessage;
+    ws.onclose   = onWsClose;
+    ws.onerror   = () => setWsIndicator('error');
+  } catch(e) {
+    setWsIndicator('error');
+    setFeedback('فشل الاتصال: ' + e.message, 'retry');
+  }
+}
+
+function onWsOpen() {
+  wsReady = true;
+  setWsIndicator('connected');
+  startWsSession(curSurah, curAyah);
+}
+
+function onWsClose() {
+  wsReady = false;
+  setWsIndicator('');
+  setTimeout(connectWebSocket, 3000); // auto-reconnect
+}
+
+function startWsSession(s, a) {
+  if (!wsReady) return;
+  wsSend({ type: 'start', surah: s, ayah: a });
+  setFeedback('جاهز — ابدأ التلاوة أو اكتب الآية', 'info');
+}
+
+function onWsMessage(evt) {
+  let msg;
+  try { msg = JSON.parse(evt.data); } catch(_){ return; }
+
+  switch(msg.type) {
+    case 'ready':
+      ayahWords  = msg.words || [];
+      totalWords = msg.total_words || 0;
+      liveWords  = [];
+      renderWordChips([], ayahWords);
+      updatePosLabel(0, totalWords);
+      document.getElementById('wordsContainer').classList.add('active');
+      setFeedback('جاهز — ابدأ التلاوة 🎙', 'info');
+      break;
+
+    case 'partial':
+      liveWords  = msg.words || [];
+      latencyMs  = msg.avg_latency_ms || 0;
+      renderWordChips(liveWords, ayahWords);
+      updatePosLabel(msg.current_position || 0, msg.total_words || totalWords);
+      if (latencyMs > 0)
+        document.getElementById('latencyBadge').textContent = `⚡ ${latencyMs.toFixed(0)} ms`;
+      hidePill();
+      break;
+
+    case 'result':
+      updateStats(msg);
+      hidePill();
+      break;
+
+    case 'complete':
+      hidePill();
+      setTimeout(() => showResultModal(msg), 400);
+      break;
+
+    case 'hint':
+      showHintToast(msg.word || '');
+      break;
+
+    case 'error':
+      setFeedback('⚠️ ' + (msg.message || 'خطأ'), 'retry');
+      hidePill();
+      break;
+  }
+}
+
+function wsSend(data) {
+  if (ws && ws.readyState === WebSocket.OPEN)
+    ws.send(JSON.stringify(data));
+}
+
+// ═══════════════════════════════════════════════════════════════════
+// TEXT INPUT
+// ═══════════════════════════════════════════════════════════════════
+function onTextInput(el) {
+  clearTimeout(debounceTimer);
+  debounceTimer = setTimeout(() => {
+    const text = el.value.trim();
+    if (text) {
+      showPill();
+      wsSend({ type: 'text_chunk', text });
+    }
+  }, 350); // debounce 350 ms
+}
+
+function onTextKey(e) {
+  if (e.key === 'Enter' && !e.shiftKey) {
+    e.preventDefault();
+    sendText();
+  }
+}
+
+function sendText() {
+  const el   = document.getElementById('textInput');
+  const text = el.value.trim();
+  if (!text) return;
+  showPill();
+  wsSend({ type: 'text_chunk', text });
+}
+
+// ═══════════════════════════════════════════════════════════════════
+// CONTROLS
+// ═══════════════════════════════════════════════════════════════════
+async function toggleRecord() {
+  isRecording = !isRecording;
+  const btn  = document.getElementById('recordBtn');
+  const lbl  = document.getElementById('recordLabel');
+
+  if (isRecording) {
+    btn.classList.add('active');
+    lbl.textContent = 'إيقاف';
+    setFeedback('🎙 جارٍ الاستماع…', 'info');
+
+    try {
+      mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      mediaRecorder = new MediaRecorder(mediaStream);
+      mediaRecorder.ondataavailable = (e) => {
+        if (e.data.size > 0) {
+          const reader = new FileReader();
+          reader.onload = () => {
+            const b64 = reader.result.split(',')[1];
+            wsSend({ type: 'audio_chunk', data: b64 });
+          };
+          reader.readAsDataURL(e.data);
+        }
+      };
+      mediaRecorder.start(500); // chunk every 500 ms
+    } catch(err) {
+      setFeedback('⚠️ تعذر الوصول للميكروفون — استخدم وضع النص', 'retry');
+      isRecording = false;
+      btn.classList.remove('active');
+      lbl.textContent = 'تسجيل';
+    }
+  } else {
+    btn.classList.remove('active');
+    lbl.textContent = 'تسجيل';
+    if (mediaRecorder) { mediaRecorder.stop(); mediaRecorder = null; }
+    if (mediaStream)   { mediaStream.getTracks().forEach(t=>t.stop()); mediaStream = null; }
+    wsSend({ type: 'end' });
+    showPill();
+  }
+}
+
+function submitSession() {
+  const text = document.getElementById('textInput').value.trim();
+  if (text) wsSend({ type: 'text_chunk', text });
+  showPill();
+  setTimeout(() => wsSend({ type: 'end' }), 200);
+}
+
+function requestHint() {
+  wsSend({ type: 'hint' });
+}
+
+function resetSession() {
+  document.getElementById('textInput').value = '';
+  liveWords = [];
+  renderWordChips([], ayahWords);
+  setFeedback('جارٍ الإعادة…', 'info');
+  resetStats();
+  connectWebSocket();
+}
+
+// ═══════════════════════════════════════════════════════════════════
+// RENDER HELPERS
+// ═══════════════════════════════════════════════════════════════════
+function renderWordChips(live, ref) {
+  const container = document.getElementById('wordsContainer');
+  if (!ref || !ref.length) {
+    container.innerHTML = '<span style="color:#aaa;font-size:13px;margin:auto">جارٍ التحميل…</span>';
+    return;
+  }
+  const map = {};
+  live.forEach(w => { map[w.position] = w; });
+
+  container.innerHTML = '';
+  ref.forEach((word, i) => {
+    const pos    = i + 1;
+    const lw     = map[pos];
+    const status = lw ? lw.status : 'pending';
+    const sim    = lw ? lw.similarity : 0;
+    const isCur  = lw && pos === (live.length > 0 ? live[live.length-1].position : 0);
+
+    const chip = document.createElement('div');
+    chip.className = 'word-chip ' + status + (isCur ? ' current' : '');
+    chip.title = `موضع ${pos} | تشابه ${(sim*100).toFixed(0)}%`;
+
+    const icon = { correct:'✅', almost_correct:'🟡', wrong:'❌', missing:'⬜', pending:'' }[status] || '';
+    const fillColor = { correct:'#4CAF50', almost_correct:'#FFC107', wrong:'#F44336', missing:'#ccc' }[status] || '#eee';
+    const fillW = status === 'pending' ? 0 : (sim * 100).toFixed(0);
+
+    chip.innerHTML = `
+      <span>${word}</span>
+      ${icon ? `<span class="word-icon">${icon}</span>` : ''}
+      ${status !== 'pending' && status !== 'correct' ? `
+        <div class="sim-bar"><div class="sim-fill" style="width:${fillW}%;background:${fillColor}"></div></div>
+      ` : ''}
+    `;
+    container.appendChild(chip);
+  });
+}
+
+function renderSurahList(surahs) {
+  const ul = document.getElementById('surahList');
+  ul.innerHTML = '';
+  surahs.slice(0, 40).forEach(s => { // show first 40 for perf
+    const li = document.createElement('li');
+    li.className = 'surah-item' + (s.number === curSurah ? ' active' : '');
+    li.dataset.num = s.number;
+    li.innerHTML = `
+      <div class="surah-num">${s.number}</div>
+      <div>
+        <div class="surah-name">${s.name || s.englishName || 'سورة ' + s.number}</div>
+        <div class="surah-sub">${s.revelationType || ''} · ${s.numberOfAyahs || '?'} آية</div>
+      </div>`;
+    li.onclick = () => selectSurah(s.number);
+    ul.appendChild(li);
+  });
+}
+
+function renderFallbackSurahs() {
+  const data = [
+    {number:1, name:'الفاتحة', englishName:'Al-Fatiha', numberOfAyahs:7, revelationType:'Meccan'},
+    {number:2, name:'البقرة', englishName:'Al-Baqarah', numberOfAyahs:286, revelationType:'Medinan'},
+    {number:3, name:'آل عمران', englishName:'Ali Imran', numberOfAyahs:200, revelationType:'Medinan'},
+    {number:112, name:'الإخلاص', englishName:'Al-Ikhlas', numberOfAyahs:4, revelationType:'Meccan'},
+    {number:113, name:'الفلق', englishName:'Al-Falaq', numberOfAyahs:5, revelationType:'Meccan'},
+    {number:114, name:'الناس', englishName:'An-Nas', numberOfAyahs:6, revelationType:'Meccan'},
+  ];
+  allSurahs = data;
+  renderSurahList(data);
+}
+
+async function selectSurah(n) {
+  document.querySelectorAll('.surah-item').forEach(el => {
+    el.classList.toggle('active', +el.dataset.num === n);
+  });
+  await loadAyah(n, 1);
+  if (wsReady) startWsSession(n, 1);
+}
+
+function buildAyahGrid(surah) {
+  const grid  = document.getElementById('ayahGrid');
+  const s     = allSurahs.find(x => x.number === surah);
+  const total = s ? s.numberOfAyahs : 7;
+  grid.innerHTML = '';
+  for (let i = 1; i <= Math.min(total, 50); i++) {
+    const btn = document.createElement('button');
+    btn.className = 'ayah-btn' + (i === curAyah ? ' active' : '');
+    btn.textContent = i;
+    btn.title = `آية ${i}`;
+    btn.onclick = () => {
+      document.querySelectorAll('.ayah-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      loadAyah(surah, i);
+      if (wsReady) startWsSession(surah, i);
+    };
+    grid.appendChild(btn);
+  }
+}
+
+function filterSurahs(q) {
+  const filtered = q ? allSurahs.filter(s =>
+    (s.name||'').includes(q) ||
+    (s.englishName||'').toLowerCase().includes(q.toLowerCase()) ||
+    String(s.number).includes(q)
+  ) : allSurahs;
+  renderSurahList(filtered);
+}
+
+function updatePosLabel(pos, total) {
+  document.getElementById('posLabel').textContent =
+    `الموضع: ${pos} / ${total}`;
+}
+
+// ═══════════════════════════════════════════════════════════════════
+// STATS + FEEDBACK
+// ═══════════════════════════════════════════════════════════════════
+function updateStats(result) {
+  const acc = result.accuracy_score || 0;
+  setAccRing(acc, 'accCircle', 'accPct');
+
+  document.getElementById('stCorrect').textContent = result.correct_count ?? '—';
+  document.getElementById('stAlmost').textContent  = result.almost_count  ?? '—';
+  document.getElementById('stWrong').textContent   = result.wrong_count   ?? '—';
+  document.getElementById('stMissing').textContent = result.missing_count ?? '—';
+
+  const fb = result.feedback_message || '';
+  let cls = 'info';
+  if (acc >= 90) cls = 'great';
+  else if (acc >= 65) cls = 'good';
+  else if (acc > 0) cls = 'retry';
+  setFeedback(fb, cls);
+
+  addToHistory(curSurah, curAyah, acc);
+}
+
+function setAccRing(pct, circleId, lblId) {
+  const circ = document.getElementById(circleId);
+  const lbl  = document.getElementById(lblId);
+  if (!circ) return;
+  const circumference = 339.3;
+  const offset = circumference - (pct / 100) * circumference;
+  circ.style.strokeDashoffset = offset;
+  const color = pct >= 90 ? '#1B5E20' : pct >= 70 ? '#F57F17' : '#C62828';
+  circ.style.stroke = color;
+  if (lbl) { lbl.textContent = pct.toFixed(0) + '%'; lbl.style.color = color; }
+}
+
+function resetStats() {
+  ['accCircle'].forEach(id => {
+    const c = document.getElementById(id);
+    if (c) { c.style.strokeDashoffset = 339.3; c.style.stroke = '#1A5C3A'; }
+  });
+  document.getElementById('accPct').textContent = '—';
+  document.getElementById('stCorrect').textContent = '—';
+  document.getElementById('stAlmost').textContent  = '—';
+  document.getElementById('stWrong').textContent   = '—';
+  document.getElementById('stMissing').textContent = '—';
+}
+
+function setFeedback(msg, cls='info') {
+  const el = document.getElementById('feedbackBar');
+  el.textContent = msg;
+  el.className = 'feedback-bar ' + cls;
+}
+
+function addToHistory(s, a, acc) {
+  accHistory.unshift({s, a, acc, time: new Date().toLocaleTimeString('ar')});
+  if (accHistory.length > 8) accHistory.pop();
+  renderHistory();
+}
+
+function renderHistory() {
+  const ul = document.getElementById('historyList');
+  ul.innerHTML = '';
+  if (!accHistory.length) {
+    ul.innerHTML = '<li class="hist-item" style="color:#aaa;justify-content:center">لا توجد محاولات</li>';
+    return;
+  }
+  accHistory.forEach(h => {
+    const cls = h.acc >= 90 ? 'high' : h.acc >= 65 ? 'mid' : 'low';
+    const li  = document.createElement('li');
+    li.className = 'hist-item';
+    li.innerHTML = `
+      <span>س${h.s}:${h.a} — ${h.time}</span>
+      <span class="hist-acc ${cls}">${h.acc.toFixed(0)}%</span>`;
+    ul.appendChild(li);
+  });
+}
+
+// ═══════════════════════════════════════════════════════════════════
+// RESULT MODAL
+// ═══════════════════════════════════════════════════════════════════
+function showResultModal(data) {
+  const acc   = data.accuracy || 0;
+  // Try to get full result data from last result event
+  const grade = gradeText(acc);
+  const color = acc >= 90 ? '#1B5E20' : acc >= 70 ? '#F57F17' : '#C62828';
+
+  setAccRing(acc, 'modalAccCircle', 'modalAccPct');
+  const gradeEl = document.getElementById('modalGrade');
+  gradeEl.textContent = grade;
+  gradeEl.style.color = color;
+
+  document.getElementById('modalFeedback').textContent =
+    acc >= 90 ? 'ممتاز! أحسنت — الآية صحيحة تقريباً ✅' :
+    acc >= 70 ? `جيد جداً — دقة ${acc.toFixed(0)}%` :
+    `تحتاج مراجعة — دقة ${acc.toFixed(0)}%`;
+
+  // Word breakdown from liveWords
+  const wordsEl = document.getElementById('modalWords');
+  wordsEl.innerHTML = '';
+  if (liveWords.length) {
+    liveWords.forEach(w => {
+      const row = document.createElement('div');
+      const icon = {correct:'✅',almost_correct:'🟡',wrong:'❌',missing:'⬜'}[w.status]||'';
+      row.className = 'modal-word-row ' + (w.status === 'almost_correct' ? 'almost' : w.status);
+      const ref  = ayahWords[w.position - 1] || '';
+      row.innerHTML = `<span>${icon}</span><span>${ref}</span>
+        <span style="font-size:12px;color:#999;margin-right:auto">
+          ${(w.similarity*100).toFixed(0)}%</span>`;
+      wordsEl.appendChild(row);
+    });
+  }
+
+  document.getElementById('resultModal').classList.add('show');
+}
+
+function closeModal() {
+  document.getElementById('resultModal').classList.remove('show');
+}
+
+function retryAyah() {
+  closeModal();
+  resetSession();
+}
+
+function nextAyah() {
+  closeModal();
+  const next = curAyah + 1;
+  loadAyah(curSurah, next);
+  if (wsReady) startWsSession(curSurah, next);
+}
+
+function gradeText(acc) {
+  if (acc >= 95) return 'ممتاز 🌟';
+  if (acc >= 85) return 'جيد جداً ✨';
+  if (acc >= 70) return 'جيد 👍';
+  if (acc >= 50) return 'مقبول 📖';
+  return 'يحتاج تحسين 🔁';
+}
+
+// Dismiss modal on overlay click
+document.getElementById('resultModal').addEventListener('click', function(e) {
+  if (e.target === this) closeModal();
+});
+
+// ═══════════════════════════════════════════════════════════════════
+// HINT TOAST
+// ═══════════════════════════════════════════════════════════════════
+function showHintToast(word) {
+  const toast = document.createElement('div');
+  toast.style.cssText = `
+    position:fixed; bottom:80px; left:50%; transform:translateX(-50%);
+    background:#1A5C3A; color:#fff; padding:12px 24px;
+    border-radius:30px; font-family:var(--font-quran); font-size:20px;
+    z-index:300; box-shadow:0 4px 20px rgba(0,0,0,.3);
+    animation: fadeInUp .3s ease;
+  `;
+  toast.textContent = '💡 ' + word;
+  document.body.appendChild(toast);
+  setTimeout(() => toast.remove(), 3000);
+}
+
+// ═══════════════════════════════════════════════════════════════════
+// PROCESSING PILL
+// ═══════════════════════════════════════════════════════════════════
+function showPill() { document.getElementById('processingPill').classList.add('show'); }
+function hidePill() { document.getElementById('processingPill').classList.remove('show'); }
+
+// ═══════════════════════════════════════════════════════════════════
+// WS INDICATOR
+// ═══════════════════════════════════════════════════════════════════
+function setWsIndicator(status) {
+  const el = document.getElementById('wsIndicator');
+  el.className = 'ws-indicator ' + (status === 'connected' ? 'connected' : status === 'error' ? 'error' : '');
+}
+
+// ═══════════════════════════════════════════════════════════════════
+// WAVEFORM CANVAS
+// ═══════════════════════════════════════════════════════════════════
+function startWaveformLoop() {
+  const canvas = document.getElementById('waveformCanvas');
+  const ctx    = canvas.getContext('2d');
+
+  function resize() {
+    canvas.width  = canvas.offsetWidth  * devicePixelRatio;
+    canvas.height = canvas.offsetHeight * devicePixelRatio;
+    ctx.scale(devicePixelRatio, devicePixelRatio);
+  }
+  resize();
+  window.addEventListener('resize', resize);
+
+  function tick() {
+    const W = canvas.offsetWidth;
+    const H = canvas.offsetHeight;
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = '#111';
+    ctx.fillRect(0, 0, W, H);
+
+    // shift + add new sample
+    fakeWave.shift();
+    if (isRecording) {
+      fakeWave.push(Math.random() * 0.7 + 0.1);
+    } else {
+      fakeWave.push(fakeWave[fakeWave.length-1] * 0.85 || 0.02);
+    }
+
+    const barW = W / fakeWave.length;
+    const cy   = H / 2;
+    const col  = isRecording ? '#4CAF50' : '#2D5A3A';
+
+    fakeWave.forEach((amp, i) => {
+      const bh = Math.max(2, amp * cy * 0.85);
+      const x  = i * barW + barW / 2;
+      ctx.beginPath();
+      ctx.strokeStyle = col;
+      ctx.globalAlpha = isRecording ? 0.85 : 0.4;
+      ctx.lineWidth   = Math.max(1.5, barW * 0.6);
+      ctx.lineCap     = 'round';
+      ctx.moveTo(x, cy - bh);
+      ctx.lineTo(x, cy + bh);
+      ctx.stroke();
+    });
+
+    // center line
+    ctx.globalAlpha = 0.15;
+    ctx.strokeStyle = col;
+    ctx.lineWidth   = 1;
+    ctx.beginPath(); ctx.moveTo(0, cy); ctx.lineTo(W, cy); ctx.stroke();
+    ctx.globalAlpha = 1;
+
+    requestAnimationFrame(tick);
+  }
+  tick();
+}
+
+// ═══════════════════════════════════════════════════════════════════
+// DEMO TEST: Text compare via HTTP (fallback if WS not available)
+// ═══════════════════════════════════════════════════════════════════
+async function httpTextCompare(text) {
+  showPill();
+  try {
+    const r = await fetch(API_BASE + '/api/v2/recitation/text', {
+      method:  'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body:    JSON.stringify({
+        surah_number: curSurah,
+        ayah_number:  curAyah,
+        user_text:    text,
+      }),
+    });
+    const d = await r.json();
+    // map to word partials
+    liveWords = (d.words||[]).map(w => ({
+      position:   w.position,
+      display:    w.correct_word,
+      status:     w.status,
+      similarity: w.similarity,
+    }));
+    renderWordChips(liveWords, ayahWords);
+    updateStats(d);
+    hidePill();
+    // show modal after short delay
+    setTimeout(() => showResultModal({ accuracy: d.accuracy_score, ...d }), 600);
+  } catch(e) {
+    hidePill();
+    setFeedback('خطأ في المقارنة: ' + e.message, 'retry');
+  }
+}
+
+// Quick test button helper
+window.quickTest = function(text) {
+  document.getElementById('textInput').value = text;
+  if (wsReady) {
+    wsSend({ type: 'text_chunk', text });
+    setTimeout(() => wsSend({ type: 'end' }), 400);
+  } else {
+    httpTextCompare(text);
+  }
+};
+</script>
+</body>
+</html>
