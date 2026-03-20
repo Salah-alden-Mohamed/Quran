@@ -527,34 +527,244 @@ class ApiServiceV2 {
   // ── Translation ───────────────────────────────────────────────────
 
   /// Returns English translation for a given surah/ayah.
-  /// Tries the backend first; falls back to Quran.com API.
+  /// Tries the backend first; falls back to CDN API.
   Future<String> getAyahTranslation(int surah, int ayah) async {
-    // Try our own backend first
+    // Try our own backend v3 endpoint
     try {
-      final d = await _get('/api/v2/quran/ayah/$surah/$ayah/translation');
-      final t = d['translation'] ?? d['text'] ?? '';
+      final d = await _get('/api/v2/quran/translation/$surah/$ayah');
+      final t = d['translation'] ?? '';
       if (t.toString().isNotEmpty) return t.toString();
     } catch (_) {}
 
-    // Fallback: Quran.com public API (no key needed)
+    // Fallback: jsdelivr CDN (no key needed)
     try {
       final uri = Uri.parse(
-          'https://api.qurancdn.com/api/qdc/verses/by_key/$surah:$ayah'
-          '?translations=131&fields=text_uthmani');
+          'https://cdn.jsdelivr.net/gh/fawazahmed0/quran-api@1/'
+          'editions/en.sahih/$surah/$ayah.json');
       final res = await http.get(uri).timeout(const Duration(seconds: 8));
       if (res.statusCode == 200) {
-        final data = jsonDecode(res.body);
-        final verses = data['verse'] as Map<String, dynamic>?;
-        final translations = verses?['translations'] as List?;
-        if (translations != null && translations.isNotEmpty) {
-          return translations[0]['text']?.toString() ?? '';
-        }
+        final data = jsonDecode(res.body) as Map<String, dynamic>;
+        return data['text']?.toString() ?? '';
       }
     } catch (_) {}
 
-    throw Exception('Translation unavailable');
+    return '';
+  }
+
+  // ── v3 Hybrid Scoring ────────────────────────────────────────────
+
+  /// Full hybrid compare (text only — no STT needed).
+  /// Returns SessionScore dict with text/phoneme/tajweed breakdown.
+  Future<Map<String, dynamic>> hybridCompare({
+    required int    surah,
+    required int    ayah,
+    required String userText,
+    String?         correctedText,
+    String          userId = 'demo',
+  }) async {
+    return _post('/api/v2/recitation/compare', {
+      'surah_number':  surah,
+      'ayah_number':   ayah,
+      'user_text':     userText,
+      if (correctedText != null) 'corrected_text': correctedText,
+      'user_id':       userId,
+    });
+  }
+
+  // ── v3 Phonetic ──────────────────────────────────────────────────
+
+  /// Normalize Arabic text + get phoneme string.
+  Future<Map<String, dynamic>> phoneticNormalize(String text) async {
+    return _post('/api/v2/phonetic/normalize', {'text': text});
+  }
+
+  /// Compare two Arabic words at phoneme level.
+  Future<Map<String, dynamic>> phonemeWordCompare(
+      String word1, String word2) async {
+    return _post('/api/v2/phonetic/word', {'word1': word1, 'word2': word2});
+  }
+
+  // ── v3 Tajweed ───────────────────────────────────────────────────
+
+  /// Analyze Tajweed rules in an ayah.
+  Future<Map<String, dynamic>> getTajweedAnalysis(int surah, int ayah) async {
+    return _get('/api/v2/tajweed/analyze/$surah/$ayah');
+  }
+
+  // ── v3 Mistake Memory ────────────────────────────────────────────
+
+  /// Get mistake history + summary for a user.
+  Future<Map<String, dynamic>> getMistakeHistory(String userId,
+      {int limit = 20}) async {
+    return _get('/api/v2/mistakes/$userId?limit=$limit');
+  }
+
+  // ── v3 Adaptive Difficulty ───────────────────────────────────────
+
+  /// Record an attempt and get updated difficulty level.
+  Future<Map<String, dynamic>> recordDifficulty({
+    required String userId,
+    required double accuracy,
+  }) async {
+    return _post('/api/v2/difficulty/record', {
+      'user_id':  userId,
+      'accuracy': accuracy,
+    });
+  }
+
+  /// Get current difficulty state for a user.
+  Future<Map<String, dynamic>> getDifficulty(String userId) async {
+    return _get('/api/v2/difficulty/$userId');
+  }
+
+  // ── v3 Voice Comparison ──────────────────────────────────────────
+
+  /// Phoneme-level voice comparison (correct ayah vs user text).
+  Future<Map<String, dynamic>> voiceCompare({
+    required int    surah,
+    required int    ayah,
+    required String userText,
+    String          userId = 'demo',
+  }) async {
+    return _post('/api/v2/recitation/phonetic', {
+      'surah_number': surah,
+      'ayah_number':  ayah,
+      'user_text':    userText,
+      'user_id':      userId,
+    });
   }
 }
 
 // ── Singleton ─────────────────────────────────────────────────────────
 final apiV2 = ApiServiceV2();
+
+// ── Model helpers for v3 Hybrid results ──────────────────────────────
+
+class HybridWordScore {
+  final int     position;
+  final String  correctWord;
+  final String? saidWord;
+  final double  textScore;
+  final double  phonemeScore;
+  final double  tajweedScore;
+  final double  finalScore;
+  final String  confidence;
+  final String  status;
+  final String  errorCategory;
+  final String  feedback;
+  final List<String> tajweedRules;
+
+  const HybridWordScore({
+    required this.position,
+    required this.correctWord,
+    this.saidWord,
+    required this.textScore,
+    required this.phonemeScore,
+    required this.tajweedScore,
+    required this.finalScore,
+    required this.confidence,
+    required this.status,
+    required this.errorCategory,
+    required this.feedback,
+    required this.tajweedRules,
+  });
+
+  factory HybridWordScore.fromJson(Map<String, dynamic> j) => HybridWordScore(
+    position:      j['position']       ?? 0,
+    correctWord:   j['correct_word']   ?? '',
+    saidWord:      j['said_word'],
+    textScore:     (j['text_score']    ?? 0).toDouble(),
+    phonemeScore:  (j['phoneme_score'] ?? 0).toDouble(),
+    tajweedScore:  (j['tajweed_score'] ?? 0).toDouble(),
+    finalScore:    (j['final_score']   ?? 0).toDouble(),
+    confidence:    j['confidence']     ?? 'low',
+    status:        j['status']         ?? 'missing',
+    errorCategory: j['error_category'] ?? 'missing',
+    feedback:      j['feedback']       ?? '',
+    tajweedRules:  List<String>.from(j['tajweed_rules'] ?? []),
+  );
+
+  /// Map status to color index for Flutter UI
+  /// 0=correct, 1=almost, 2=wrong, 3=missing
+  int get colorIndex {
+    switch (status) {
+      case 'correct':       return 0;
+      case 'almost_correct': return 1;
+      case 'wrong':         return 2;
+      case 'missing':       return 3;
+      default:              return 2;
+    }
+  }
+}
+
+class HybridSessionScore {
+  final double   finalScore;
+  final double   textAcc;
+  final double   phonemeAcc;
+  final double   tajweedAcc;
+  final String   confidence;
+  final double   wordAccuracy;
+  final int      correctCount;
+  final int      almostCount;
+  final int      wrongCount;
+  final int      missingCount;
+  final int      totalWords;
+  final String   nextHint;
+  final String   overallError;
+  final String   feedbackMessage;
+  final Map<String, int> tajweedSummary;
+  final List<HybridWordScore> words;
+
+  const HybridSessionScore({
+    required this.finalScore,
+    required this.textAcc,
+    required this.phonemeAcc,
+    required this.tajweedAcc,
+    required this.confidence,
+    required this.wordAccuracy,
+    required this.correctCount,
+    required this.almostCount,
+    required this.wrongCount,
+    required this.missingCount,
+    required this.totalWords,
+    required this.nextHint,
+    required this.overallError,
+    required this.feedbackMessage,
+    required this.tajweedSummary,
+    required this.words,
+  });
+
+  factory HybridSessionScore.fromJson(Map<String, dynamic> j) =>
+      HybridSessionScore(
+    finalScore:     (j['final_score']    ?? 0).toDouble(),
+    textAcc:        (j['text_acc']       ?? 0).toDouble(),
+    phonemeAcc:     (j['phoneme_acc']    ?? 0).toDouble(),
+    tajweedAcc:     (j['tajweed_acc']    ?? 0).toDouble(),
+    confidence:     j['confidence']      ?? 'low',
+    wordAccuracy:   (j['word_accuracy']  ?? 0).toDouble(),
+    correctCount:   j['correct_count']   ?? 0,
+    almostCount:    j['almost_count']    ?? 0,
+    wrongCount:     j['wrong_count']     ?? 0,
+    missingCount:   j['missing_count']   ?? 0,
+    totalWords:     j['total_words']     ?? 0,
+    nextHint:       j['next_hint']       ?? '',
+    overallError:   j['overall_error']   ?? 'none',
+    feedbackMessage: j['feedback_message'] ?? '',
+    tajweedSummary: Map<String, int>.from(
+        (j['tajweed_summary'] as Map? ?? {})
+            .map((k, v) => MapEntry(k.toString(), (v as num).toInt()))),
+    words: (j['words'] as List? ?? [])
+        .map((w) => HybridWordScore.fromJson(w as Map<String, dynamic>))
+        .toList(),
+  );
+
+  String get confidenceLabel {
+    switch (confidence) {
+      case 'perfect': return 'مثالي';
+      case 'high':    return 'عالي';
+      case 'medium':  return 'متوسط';
+      case 'low':     return 'منخفض';
+      default:        return 'منخفض جداً';
+    }
+  }
+}

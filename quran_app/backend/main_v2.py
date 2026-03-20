@@ -1,16 +1,27 @@
 """
 =================================================================
-QURAN AI — PRODUCTION FastAPI v2
+QURAN AI — PRODUCTION FastAPI v3  (Full Engine Upgrade)
 =================================================================
-Upgrades over v1:
-  • Full 114-surah dataset (QuranStore, in-process)
-  • WebSocket /ws/recitation/live  (real-time streaming)
-  • Multi-layer engine v2  (Exact + Fuzzy + Phonetic + DP)
-  • STT post-processing corrector
-  • In-process LRU cache (QuranCache)
-  • almost_correct status + per-word confidence
-  • Smart adaptive feedback
-  • DB schema upgrade columns (latency_ms, confidence_score)
+New in v3:
+  • PhoneticNormalizer  — diacritic removal + special dict
+  • PhonemeMapper       — Arabic→phoneme + soft Levenshtein
+  • TajweedRulesEngine  — 8 rule categories detected
+  • HybridScoringEngine — 50% Text + 30% Phoneme + 20% Tajweed
+  • STT v2              — better Whisper prompt, PCM chunking
+  • ErrorClassifier     — 5 categories (missing/wrong/pronunciation/tajweed/extra)
+  • FeedbackGenerator   — Tajweed-aware Arabic feedback
+  • MistakeMemory       — per-user recurring mistake tracking
+  • VoiceComparison     — phoneme-level diff
+  • AdaptiveDifficulty  — 4 levels, auto up/down transition
+  • SlowModeProcessor   — pace analysis
+  • New endpoints:
+      GET  /api/v2/quran/translation/{s}/{a}
+      POST /api/v2/recitation/compare
+      POST /api/v2/recitation/phonetic
+      GET  /api/v2/tajweed/analyze/{s}/{a}
+      GET  /api/v2/mistakes/{user_id}
+      POST /api/v2/difficulty/record
+      GET  /api/v2/difficulty/{user_id}
 =================================================================
 """
 
@@ -29,12 +40,20 @@ from fastapi.responses import JSONResponse, HTMLResponse, FileResponse
 from pydantic import BaseModel, Field
 
 # ── internal imports ─────────────────────────────────────────────────
-from core.quran_store    import quran_store
-from core.engine_v2      import QuranComparisonEngineV2, engine_v2
-from core.stt_corrector  import stt_corrector
-from core.cache          import cache
+from core.quran_store          import quran_store
+from core.engine_v2            import QuranComparisonEngineV2, engine_v2
+from core.stt_corrector        import stt_corrector
+from core.cache                import cache
+from core.phonetic_normalizer  import phonetic_normalizer
+from core.phoneme_mapper       import phoneme_mapper
+from core.tajweed_rules_engine import tajweed_engine
+from core.scoring_engine       import scoring_engine, HybridScoringEngine
+from core.advanced_features    import (
+    mistake_memory, voice_comparison,
+    adaptive_difficulty, slow_mode,
+)
 
-# STT service (unchanged from v1)
+# STT service v2
 import io, importlib.util
 _stt_path = Path(__file__).parent / "services" / "stt_service.py"
 spec = importlib.util.spec_from_file_location("stt_service", _stt_path)
@@ -44,9 +63,9 @@ stt_service = _stt_mod.stt_service
 
 # ── app ───────────────────────────────────────────────────────────────
 app = FastAPI(
-    title="Quran AI API — v2 Production",
-    description="Real-time Quran recitation, memorisation & AI correction — 114 surahs",
-    version="2.0.0",
+    title="Quran AI API — v3 Full Engine",
+    description="Real-time Quran recitation with Phonetic + Tajweed + Hybrid Scoring — 114 surahs",
+    version="3.0.0",
     docs_url="/docs",
     redoc_url="/redoc",
 )
@@ -100,6 +119,17 @@ class ProgressUpdateReq(BaseModel):
     accuracy:     float
     status:       str = "in_progress"
 
+class PhoneticCompareReq(BaseModel):
+    surah_number: int = Field(..., ge=1, le=114)
+    ayah_number:  int = Field(..., ge=1)
+    user_text:    str
+    corrected_text: Optional[str] = None
+    user_id:      str = "demo"
+
+class DifficultyRecordReq(BaseModel):
+    user_id:  str = "demo"
+    accuracy: float = Field(..., ge=0, le=100)
+
 
 # ─────────────────────────────────────────────────────────────────────
 # HELPERS
@@ -143,15 +173,20 @@ async def health():
 @app.get("/", response_class=HTMLResponse, tags=["System"])
 async def root():
     return """<!DOCTYPE html>
-<html><head><title>Quran AI v2</title></head>
+<html><head><title>Quran AI v3</title></head>
 <body style="font-family:Arial;max-width:800px;margin:40px auto;background:#0d1117;color:#e6edf3;padding:20px">
-<h1>🕌 Quran Recitation AI — v2 Production</h1>
+<h1>🕌 Quran Recitation AI — v3 Full Engine</h1>
 <ul>
-  <li>✅ 114 Surahs / 6,236 Ayahs / 82,456 Words loaded</li>
-  <li>✅ Multi-layer Engine (Exact + Fuzzy + Phonetic + DP)</li>
+  <li>✅ 114 Surahs / 6,236 Ayahs loaded</li>
+  <li>✅ Phonetic Normalization Engine (special dict + alef unify)</li>
+  <li>✅ Phoneme Mapper — Arabic→ASCII + soft Levenshtein</li>
+  <li>✅ Tajweed Rules Engine — 8 rules (Idgham/Ikhfa/Iqlab/Qalqalah/Ghunna/Madd/Lam)</li>
+  <li>✅ Hybrid Scoring: 50% Text + 30% Phoneme + 20% Tajweed</li>
+  <li>✅ STT v2 — Quran Whisper prompt + PCM chunking</li>
+  <li>✅ Error Classifier — missing/wrong/pronunciation/tajweed</li>
+  <li>✅ Smart Feedback Generator — Tajweed-aware Arabic messages</li>
+  <li>✅ Mistake Memory + Voice Comparison + Adaptive Difficulty</li>
   <li>✅ WebSocket real-time streaming</li>
-  <li>✅ STT post-processing corrector</li>
-  <li>✅ Smart adaptive feedback (almost_correct status)</li>
 </ul>
 <a href="/docs" style="background:#2E7D32;color:white;padding:10px 20px;text-decoration:none;border-radius:5px;margin-right:10px">API Docs</a>
 <a href="/demo" style="background:#1565C0;color:white;padding:10px 20px;text-decoration:none;border-radius:5px">Live Demo</a>
@@ -278,7 +313,20 @@ async def recite_audio(
     )
 
     _track_attempt(session_id, surah_number, ayah_number, result)
-    return _build_response(result, raw_text, int((time.time()-t0)*1000), session_id)
+    # ── new: ingest into hybrid scoring ──────────────────────────────
+    hybrid = scoring_engine.compare(
+        ayah_text          = ayah["text"],
+        user_text          = raw_text,
+        corrected_text     = corrected_text,
+        surah_number       = surah_number,
+        ayah_number        = ayah_number,
+        ayah_words_uthmani = ayah.get("words"),
+        ayah_words_norm    = ref_words_norm,
+    )
+    mistake_memory.ingest_session_score(session_id or "anon", hybrid)
+    resp = _build_response(result, raw_text, int((time.time()-t0)*1000), session_id)
+    resp["hybrid"] = hybrid.to_dict()
+    return resp
 
 
 @app.post("/api/v2/recitation/text", tags=["Recitation"])
@@ -308,8 +356,20 @@ async def recite_text(req: ReciteTextReq):
     )
 
     _track_attempt(req.session_id, req.surah_number, req.ayah_number, result)
-    ms = int((time.time() - t0) * 1000)
-    return _build_response(result, req.user_text, ms, req.session_id)
+    hybrid = scoring_engine.compare(
+        ayah_text          = ayah["text"],
+        user_text          = req.user_text,
+        corrected_text     = corrected_text,
+        surah_number       = req.surah_number,
+        ayah_number        = req.ayah_number,
+        ayah_words_uthmani = ayah.get("words"),
+        ayah_words_norm    = ref_words_norm,
+    )
+    mistake_memory.ingest_session_score(req.session_id or "anon", hybrid)
+    ms   = int((time.time() - t0) * 1000)
+    resp = _build_response(result, req.user_text, ms, req.session_id)
+    resp["hybrid"] = hybrid.to_dict()
+    return resp
 
 
 @app.post("/api/v2/recitation/hint", tags=["Recitation"])
@@ -456,6 +516,133 @@ async def ws_recitation_live(ws: WebSocket):
             pass
     finally:
         _ws_clients.pop(client_id, None)
+
+
+# ─────────────────────────────────────────────────────────────────────
+# HYBRID / PHONETIC ENDPOINTS  (v3 new)
+# ─────────────────────────────────────────────────────────────────────
+
+@app.post("/api/v2/recitation/compare", tags=["Recitation"])
+async def recite_hybrid(req: PhoneticCompareReq):
+    """Full hybrid compare (text only, no STT). Uses Hybrid Scoring Engine."""
+    t0   = time.time()
+    ayah = await _get_ayah_cached(req.surah_number, req.ayah_number)
+    if not ayah:
+        raise HTTPException(404, f"Ayah {req.surah_number}:{req.ayah_number} not found")
+
+    ref_words_norm = quran_store.get_ayah_words_normalized(
+        req.surah_number, req.ayah_number)
+    corrected = stt_corrector.correct(req.user_text, ref_words_norm)
+    corrected_text = req.corrected_text or corrected["corrected"]
+
+    result = scoring_engine.compare(
+        ayah_text          = ayah["text"],
+        user_text          = req.user_text,
+        corrected_text     = corrected_text,
+        surah_number       = req.surah_number,
+        ayah_number        = req.ayah_number,
+        ayah_words_uthmani = ayah.get("words"),
+        ayah_words_norm    = ref_words_norm,
+    )
+    mistake_memory.ingest_session_score(req.user_id, result)
+    return {"status": "success", "data": result.to_dict(),
+            "processing_ms": int((time.time()-t0)*1000)}
+
+
+@app.post("/api/v2/recitation/phonetic", tags=["Recitation"])
+async def phonetic_compare(req: PhoneticCompareReq):
+    """Return phoneme-level comparison only (lightweight)."""
+    ayah = await _get_ayah_cached(req.surah_number, req.ayah_number)
+    if not ayah:
+        raise HTTPException(404)
+    vc_result = voice_comparison.compare(ayah["text"], req.user_text)
+    return {"status": "success", "data": vc_result.to_dict()}
+
+
+@app.get("/api/v2/tajweed/analyze/{s}/{a}", tags=["Tajweed"])
+async def analyze_tajweed(s: int, a: int):
+    """Analyze Tajweed rules in an ayah."""
+    ayah = await _get_ayah_cached(s, a)
+    if not ayah:
+        raise HTTPException(404)
+    result = tajweed_engine.analyze_ayah(ayah["text"])
+    return {"status": "success", "data": result.to_dict()}
+
+
+@app.get("/api/v2/quran/translation/{s}/{a}", tags=["Quran"])
+async def get_translation(s: int, a: int):
+    """Return ayah translation (Sahih International via CDN fallback)."""
+    import httpx
+    ayah = await _get_ayah_cached(s, a)
+    if not ayah:
+        raise HTTPException(404)
+    # Try CDN fallback
+    url = f"https://cdn.jsdelivr.net/gh/fawazahmed0/quran-api@1/editions/en.sahih/{s}/{a}.json"
+    try:
+        async with httpx.AsyncClient(timeout=5) as client:
+            r = await client.get(url)
+            if r.status_code == 200:
+                data = r.json()
+                return {
+                    "status": "success",
+                    "surah":  s, "ayah": a,
+                    "arabic": ayah["text"],
+                    "translation": data.get("text", ""),
+                    "source": "Sahih International",
+                }
+    except Exception:
+        pass
+    return {
+        "status":      "success",
+        "surah":       s, "ayah": a,
+        "arabic":      ayah["text"],
+        "translation": "",
+        "source":      "unavailable",
+    }
+
+
+@app.post("/api/v2/phonetic/normalize", tags=["Phonetic"])
+async def normalize_text(body: dict):
+    """Phonetic normalization of arbitrary Arabic text."""
+    text = body.get("text", "")
+    if not text:
+        raise HTTPException(400, "text field required")
+    return {"status": "success", "data": phonetic_normalizer.process(text)}
+
+
+@app.post("/api/v2/phonetic/word", tags=["Phonetic"])
+async def phoneme_word_compare(body: dict):
+    """Compare two Arabic words at phoneme level."""
+    w1 = body.get("word1", "")
+    w2 = body.get("word2", "")
+    if not w1 or not w2:
+        raise HTTPException(400, "word1 and word2 required")
+    return {"status": "success", "data": phoneme_mapper.compare_words(w1, w2)}
+
+
+@app.get("/api/v2/mistakes/{user_id}", tags=["Analytics"])
+async def get_mistakes(user_id: str, limit: int = 20):
+    """Get mistake history for a user."""
+    return {
+        "status":   "success",
+        "user_id":  user_id,
+        "mistakes": mistake_memory.get_mistakes(user_id, limit),
+        "summary":  mistake_memory.get_summary(user_id),
+    }
+
+
+@app.post("/api/v2/difficulty/record", tags=["Adaptive"])
+async def record_difficulty(req: DifficultyRecordReq):
+    """Record attempt accuracy and get updated difficulty level."""
+    result = adaptive_difficulty.record_attempt(req.user_id, req.accuracy)
+    return {"status": "success", "data": result}
+
+
+@app.get("/api/v2/difficulty/{user_id}", tags=["Adaptive"])
+async def get_difficulty(user_id: str):
+    """Get current difficulty level for a user."""
+    state = adaptive_difficulty.get_state(user_id)
+    return {"status": "success", "data": state.to_dict()}
 
 
 # ─────────────────────────────────────────────────────────────────────
@@ -612,6 +799,6 @@ def _track_attempt(sid, surah, ayah, result):
 
 if __name__ == "__main__":
     import uvicorn
-    print("🕌 Quran AI v2 starting...")
+    print("🕌 Quran AI v3 starting...")
     uvicorn.run("main_v2:app", host="0.0.0.0", port=8000,
                 reload=False, log_level="info")
